@@ -6,6 +6,7 @@ import CryptoKit
 /// Serializes exports, stages every change, and never edits capture source files.
 actor BetaSceneArchive {
     static let shared = BetaSceneArchive()
+    private var selectedExportRunning = false
     enum Contents: String, Sendable { case reconstruction, original }
     struct ArchiveError: LocalizedError {
         let message: String
@@ -57,6 +58,76 @@ actor BetaSceneArchive {
         try JSONSerialization.data(withJSONObject: ["schemaVersion": 2, "kind": "beta-scene-batch", "contents": contents.rawValue, "scenes": index], options: [.prettyPrinted, .sortedKeys])
             .write(to: batch.appendingPathComponent("batch-manifest.json"), options: .atomic)
         return try publish(mirror: batch, parent: parent, name: "Scenes-" + contents.rawValue)
+    }
+
+    /// Selectable exports use the same bounded LiDAR cloud as Visualization.
+    /// A batch produces one independent ZIP per scene; roll back this batch on failure.
+    func saveSelected(entries: [ScanEntry], basic: Bool, pointCloud: Bool, video: Bool = false,
+                      includeLiDAR: Bool, contents: Contents, library: ScanLibrary = .beta) async throws -> [URL] {
+        guard basic || pointCloud || video else { throw ArchiveError(message: L10n.text("请至少选择一种保存内容。")) }
+        guard !entries.isEmpty else { throw ArchiveError(message: L10n.text("请先选择场景。")) }
+        guard !selectedExportRunning else { throw ArchiveError(message: L10n.text("正在打包，请稍候再试。")) }
+        selectedExportRunning = true
+        defer { selectedExportRunning = false }
+        var outputs: [URL] = []
+        let diagnosticRoot = entries[0].directory.deletingLastPathComponent().appendingPathComponent("export-diagnostics")
+        try FileManager.default.createDirectory(at: diagnosticRoot, withIntermediateDirectories: true)
+        let run = diagnosticRoot.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
+        func record(_ phase: String, _ entry: ScanEntry?, _ reason: String? = nil) {
+            let value: [String: Any] = ["phase": phase, "sceneID": entry?.id ?? "", "completed": outputs.count,
+                                      "total": entries.count, "reason": reason ?? "", "basicFormat": contents.rawValue,
+                                      "basic": basic, "pointCloud": pointCloud, "video": video, "includeDepth": includeLiDAR,
+                                      "updatedAt": ISO8601DateFormatter().string(from: Date())]
+            if let data = try? JSONSerialization.data(withJSONObject: value, options: .sortedKeys) {
+                try? data.write(to: run.appendingPathComponent("status.json"), options: .atomic)
+            }
+        }
+        do {
+            for entry in entries {
+                try Task.checkCancellation()
+                // Library validation rejects paths outside the scene library and symbolic links.
+                try await library.validate(entry.directory)
+                let validated = entry
+                record("preparing", entry)
+                let parent = validated.directory.deletingLastPathComponent()
+                let staging = parent.appendingPathComponent(".beta-export-" + UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: staging) }
+                let folder = Self.safeFolderName(validated.displayName)
+                let mirror = staging.appendingPathComponent(folder)
+                do {
+                    try Task.checkCancellation()
+                    try autoreleasepool {
+                        if basic {
+                            try stage(directory: validated.directory, to: mirror,
+                                      includeLiDAR: includeLiDAR && validated.usedLiDAR == true, contents: contents)
+                        } else {
+                            try FileManager.default.createDirectory(at: mirror, withIntermediateDirectories: true)
+                        }
+                    }
+                    if pointCloud {
+                        record("pointCloud", entry)
+                        try await library.exportLiDARCloud(validated, to: mirror.appendingPathComponent("lidar-pointcloud.ply"), diagnostics: run)
+                    }
+                    if video {
+                        record("video", entry)
+                        try await BetaVideoExport.stage(from: validated.directory, to: mirror)
+                    }
+                    record("zip", entry)
+                    let suffix = [basic ? contents.rawValue : nil, pointCloud ? "lidar" : nil, video ? "video" : nil]
+                        .compactMap { $0 }.joined(separator: "-")
+                    outputs.append(try autoreleasepool { try publish(mirror: mirror, parent: parent, name: folder + "-" + suffix) })
+                } catch {
+                    throw ArchiveError(message: validated.displayName + ": " + error.localizedDescription)
+                }
+            }
+            record("completed", nil)
+            return outputs
+        } catch {
+            record("failed", nil, error.localizedDescription)
+            for url in outputs { try? FileManager.default.removeItem(at: url) }
+            throw error
+        }
     }
 
     nonisolated static func safeFolderName(_ name: String) -> String {

@@ -827,21 +827,11 @@ final class CaptureController: NSObject, ObservableObject {
                         "distanceSource": "arkit_tracking_estimate", "savedImageCount": refinedRecords.count,
                         "photoSampling": "all_recorded_video_frames",
                         "photoQualityPolicy": "all_video_samples; quality_and_tracking_annotated; no_viewpoint_selection",
-                        "cameraEstimationRequested": true, "rawCaptureCompleted": true]
+                        "cameraEstimationRequested": false, "rawCaptureCompleted": true]
                     try JSONSerialization.data(withJSONObject: captureInfo, options: [.prettyPrinted, .sortedKeys])
                         .write(to: dir.appendingPathComponent("beta-capture.json"), options: .atomic)
                     reviewPoints = points
                     reviewTrajectory = refinedRecords.map { RefusionEngine.float4x4(rowMajor: $0.transform) }
-                    statusText = L10n.text("正在估计相机参数…")
-                    // RealityKit may use GPU. This Beta stage remains foreground-only;
-                    // it must never inherit the reconstruction path's CPU background grant.
-                    _ = try await CapturePhotogrammetry.run(directory: dir) { [self] fraction in
-                        Task { @MainActor [self] in
-                            guard self.isAttached, self.scanGeneration == generation else { return }
-                            self.exportProgress = 0.1 + fraction * 0.9
-                        }
-                    }
-                    guard !cancel.isCancelled, !Task.isCancelled, isAttached, generation == scanGeneration else { return }
                     exportProgress = 1
                     statusText = nil
                     succeeded = true

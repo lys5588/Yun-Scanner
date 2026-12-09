@@ -43,6 +43,7 @@ verify_source() {
   command -v swiftc >/dev/null 2>&1 || { echo "错误：source 模式缺少 swiftc。" >&2; return 1; }
   run_logged source-project python3 "$root/tools/check_project.py"
   run_logged source-localization bash "$root/tools/test_localization.sh"
+  run_logged source-estimation-queue bash "$root/tools/test_beta_estimation_queue.sh"
   run_logged source-training bash "$root/tools/test_prototype_training.sh"
   run_logged source-model-import verify_model_import
   run_logged source-viewer-math bash "$root/tools/test_gaussian_reality_viewer.sh"

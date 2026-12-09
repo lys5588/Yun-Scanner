@@ -26,6 +26,36 @@ import CryptoKit
             print(try await BetaSceneArchive.shared.save(directory: source, includeLiDAR: true).path)
             return
         }
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--video-batch" {
+            let library = ScanLibrary(root: URL(fileURLWithPath: CommandLine.arguments[2]))
+            let entries = try await library.entries()
+            let urls = try await BetaSceneArchive.shared.saveSelected(entries: entries, basic: false,
+                pointCloud: false, video: true, includeLiDAR: false, contents: .reconstruction, library: library)
+            try expect(urls.count == entries.count && !urls.isEmpty, "video ZIP count")
+            for url in urls { print(url.path) }
+            return
+        }
+        if CommandLine.arguments.count == 3 && ["--cloud-batch", "--original-cloud-batch"].contains(CommandLine.arguments[1]) {
+            let root = URL(fileURLWithPath: CommandLine.arguments[2])
+            let library = ScanLibrary(root: root)
+            let entries = try await library.entries()
+            let original = CommandLine.arguments[1] == "--original-cloud-batch"
+            let urls = try await BetaSceneArchive.shared.saveSelected(entries: entries, basic: original,
+                pointCloud: true, includeLiDAR: original, contents: original ? .original : .reconstruction, library: library)
+            try expect(urls.count == entries.count, "batch output count")
+            print("BATCH_ZIPS " + String(urls.count))
+            for url in urls { print(url.path) }
+            return
+        }
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--cloud" {
+            let source = URL(fileURLWithPath: CommandLine.arguments[2])
+            let library = ScanLibrary(root: source.deletingLastPathComponent())
+            let entry = try await library.entry(at: source)
+            let urls = try await BetaSceneArchive.shared.saveSelected(entries: [entry], basic: false,
+                pointCloud: true, includeLiDAR: false, contents: .reconstruction, library: library)
+            for url in urls { print(url.path) }
+            return
+        }
         try await BetaFilteredExportTests.run()
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("beta-scene-test-" + UUID().uuidString)
@@ -107,6 +137,43 @@ import CryptoKit
         try JSONEncoder().encode(cameraOnly).write(to: second.appendingPathComponent("capture-meta.json"), options: .atomic)
         try fm.removeItem(at: second.appendingPathComponent("depth"))
         let entries = try await library.entries()
+        // Selectable export: exact preview PLY, cloud-only, combined, one ZIP per scene,
+        // and rollback when a later selected scene has no LiDAR.
+        let fixturePoints = [CloudPoint(x: 1, y: 2, z: -3, r: 10, g: 20, b: 30)]
+        try ExportManager.writePLY(fixturePoints, to: scene.appendingPathComponent("review.ply"))
+        let cloudEntry = try await library.entry(at: scene)
+        let cloudOnly = try await BetaSceneArchive.shared.saveSelected(entries: [cloudEntry], basic: false,
+            pointCloud: true, includeLiDAR: false, contents: .original, library: library)
+        try expect(cloudOnly.count == 1, "one ZIP per scene")
+        try unpack(cloudOnly[0], to: root.appendingPathComponent("cloud-only"))
+        let cloudFolder = root.appendingPathComponent("cloud-only/桌面_实验")
+        try expect(try fm.contentsOfDirectory(atPath: cloudFolder.path) == ["lidar-pointcloud.ply"], "cloud-only allowlist")
+        let cloud = try ScanLibrary.readPLY(cloudFolder.appendingPathComponent("lidar-pointcloud.ply"), limit: 10)
+        try expect(cloud.count == 1 && cloud[0].x == 1 && cloud[0].z == -3 && cloud[0].g == 20, "PLY coordinates/colors")
+        let combined = try await BetaSceneArchive.shared.saveSelected(entries: [cloudEntry], basic: true,
+            pointCloud: true, includeLiDAR: false, contents: .original, library: library)
+        try unpack(combined[0], to: root.appendingPathComponent("combined"))
+        try expect(fm.fileExists(atPath: root.appendingPathComponent("combined/桌面_实验/lidar-pointcloud.ply").path), "combined cloud missing")
+        try expect(fm.fileExists(atPath: root.appendingPathComponent("combined/桌面_实验/color.mov").path), "combined basic missing")
+        let separate = try await BetaSceneArchive.shared.saveSelected(entries: entries, basic: true,
+            pointCloud: false, includeLiDAR: false, contents: .original, library: library)
+        try expect(separate.count == 2 && Set(separate).count == 2, "independent scene ZIPs")
+        let exportDir = scene.deletingLastPathComponent().appendingPathComponent("exports")
+        let beforeFailure = Set(try fm.contentsOfDirectory(atPath: exportDir.path))
+        let noCloud = try await library.entry(at: second)
+        do {
+            _ = try await BetaSceneArchive.shared.saveSelected(entries: [cloudEntry, noCloud], basic: false,
+                pointCloud: true, includeLiDAR: false, contents: .original, library: library)
+            throw NSError(domain: "missing LiDAR accepted", code: 1)
+        } catch is BetaSceneArchive.ArchiveError { }
+        try expect(Set(try fm.contentsOfDirectory(atPath: exportDir.path)) == beforeFailure, "partial selected export leaked")
+        do {
+            _ = try await BetaSceneArchive.shared.saveSelected(entries: [cloudEntry], basic: false,
+                pointCloud: false, includeLiDAR: false, contents: .original, library: library)
+            throw NSError(domain: "empty selection accepted", code: 1)
+        } catch is BetaSceneArchive.ArchiveError { }
+        try expect(try Data(contentsOf: scene.appendingPathComponent("poses.jsonl")) == poses, "selected export changed poses")
+        print("PASS: selectable cloud/basic exports, PLY values, per-scene ZIPs, missing LiDAR rollback, empty selection rejection")
         let batch = try await BetaSceneArchive.shared.saveBatch(entries: entries, includeLiDAR: true, contents: .original)
         try unpack(batch, to: root.appendingPathComponent("batch"))
         let batchRoot = root.appendingPathComponent("batch/Scenes")

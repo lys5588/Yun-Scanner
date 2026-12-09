@@ -5,7 +5,8 @@ import SwiftUI
 extension Notification.Name { static let betaLibraryChanged = Notification.Name("betaLibraryChanged") }
 
 struct BetaLibraryView: View {
-    @State private var exportContents: BetaSceneArchive.Contents = .reconstruction
+    @ObservedObject private var queue = BetaEstimationQueue.shared
+    @AppStorage("beta.export.basicFormat") private var exportContents: BetaSceneArchive.Contents = .original
     @AppStorage("beta.library.list") private var listLayout = false
     @State private var entries: [ScanEntry] = []
     @State private var selected: Set<String> = []
@@ -15,7 +16,8 @@ struct BetaLibraryView: View {
     @State private var deletion: [ScanEntry] = []
     @State private var confirmDelete = false
     @State private var error: String?
-    @State private var archive: URL?
+    @State private var archives: [URL] = []
+    @AppStorage("beta.export.selection") private var exportSelection = 1
     private var selectedEntries: [ScanEntry] { entries.filter { selected.contains($0.id) } }
     var body: some View {
         ScrollView {
@@ -41,11 +43,11 @@ struct BetaLibraryView: View {
                     }
                 }
                 if let error { Text(error).foregroundStyle(.orange).font(.callout).accessibilityIdentifier("betaLibraryError") }
-                if let archive {
+                if !archives.isEmpty {
                     Label(L10n.text("批量 ZIP 已保存"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                         .accessibilityIdentifier("betaBatchSavedInLibrary")
-                    Text(archive.lastPathComponent).font(.caption).foregroundStyle(.secondary)
-                    Button { SystemShare.present([archive]) } label: {
+                    Text(archives.map(\.lastPathComponent).joined(separator: "\n")).font(.caption).foregroundStyle(.secondary)
+                    Button { SystemShare.present(archives) } label: {
                         Label(L10n.text("导出到文件 / 分享"), systemImage: "square.and.arrow.up")
                     }.buttonStyle(DSSecondaryButtonStyle())
                 }
@@ -56,6 +58,8 @@ struct BetaLibraryView: View {
             .disabled(busy)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    BetaQueueButton()
+                    BetaExportOptions().disabled(busy)
                     Button { listLayout.toggle() } label: { Image(systemName: listLayout ? "rectangle.grid.1x2" : "list.bullet") }
                         .accessibilityLabel(listLayout ? L10n.text("切换卡片显示") : L10n.text("切换列表显示"))
                         .accessibilityIdentifier("betaLibraryLayout").disabled(busy)
@@ -74,23 +78,32 @@ struct BetaLibraryView: View {
                                 selected = selected.count == entries.count ? [] : Set(entries.map(\.id))
                             }.accessibilityIdentifier("betaSelectAll")
                         }
+                        Button {
+                            for entry in selectedEntries where !entry.isVideoImport { queue.enqueue(entry.directory) }
+                        } label: { Label(L10n.text("加入摄影测量队列"), systemImage: "plus.rectangle.on.rectangle") }
+                            .disabled(!selectedEntries.contains { !$0.isVideoImport && !queue.busy($0.directory) })
+                            .accessibilityIdentifier("betaBatchEstimate")
+                        if exportSelection & 1 != 0 {
                         Picker(L10n.text("保存内容"), selection: $exportContents) {
-                            Text(L10n.text("重建结果")).tag(BetaSceneArchive.Contents.reconstruction)
                             Text(L10n.text("原始归档")).tag(BetaSceneArchive.Contents.original)
+                            Text(L10n.text("重建结果")).tag(BetaSceneArchive.Contents.reconstruction)
                         }.pickerStyle(.segmented)
                         Toggle(L10n.text("包含已采集的 LiDAR"), isOn: $includeLiDAR).font(.caption).tint(.orange)
+                        }
                         HStack(spacing: 12) {
                             Button(role: .destructive) { deletion = selectedEntries; confirmDelete = true } label: {
                                 Label(L10n.text("删除"), systemImage: "trash")
                             }.buttonStyle(DSSecondaryButtonStyle()).accessibilityIdentifier("betaBatchDelete")
+                                .disabled(selectedEntries.contains { queue.busy($0.directory) })
                             Button { saveBatch() } label: {
                                 if busy { ProgressView() }
                                 else { Label(L10n.text("批量保存"), systemImage: "square.and.arrow.down") }
                             }.buttonStyle(DSPrimaryButtonStyle(tint: .orange)).accessibilityIdentifier("betaBatchSave")
+                                .disabled(exportSelection & 1 != 0 && selectedEntries.contains { queue.busy($0.directory) })
                         }.disabled(selected.isEmpty || busy)
                         if busy { Text(L10n.text("正在打包所选场景，请保持 App 在前台。")) .font(.caption) }
-                        if let archive {
-                            Button { SystemShare.present([archive]) } label: {
+                        if !archives.isEmpty {
+                            Button { SystemShare.present(archives) } label: {
                                 Label(L10n.text("批量 ZIP 已保存"), systemImage: "square.and.arrow.up")
                             }.accessibilityIdentifier("betaBatchSaved")
                         }
@@ -102,7 +115,10 @@ struct BetaLibraryView: View {
                 Button(L10n.text("取消"), role: .cancel) { }
             } message: { Text(L10n.text("将删除场景及原始采集数据；此前导出的 ZIP 会保留。")) }
             .task { await reload() }
-            .onChange(of: exportContents) { _, _ in archive = nil }
+            .onChange(of: exportContents) { _, _ in archives = [] }
+            .onChange(of: exportSelection) { _, _ in archives = [] }
+            .onChange(of: includeLiDAR) { _, _ in archives = [] }
+            .onChange(of: selected) { _, _ in archives = [] }
             .onReceive(NotificationCenter.default.publisher(for: .betaLibraryChanged)) { _ in Task { await reload() } }
     }
     @ViewBuilder private func sceneLabel(_ entry: ScanEntry) -> some View {
@@ -112,20 +128,24 @@ struct BetaLibraryView: View {
     private func reload() async {
         do {
             entries = try await ScanLibrary.beta.entries()
+            queue.restore(entries.map(\.directory))
             selected.formIntersection(Set(entries.map(\.id)))
         } catch { self.error = error.localizedDescription }
     }
     private func saveBatch() {
         let snapshot = selectedEntries, depth = includeLiDAR, contents = exportContents
-        busy = true; error = nil; archive = nil
+        let basic = exportSelection & 1 != 0, cloud = exportSelection & 2 != 0
+        let video = exportSelection & 4 != 0
+        busy = true; error = nil; archives = []
         Task {
             defer { busy = false }
-            do { archive = try await BetaSceneArchive.shared.saveBatch(entries: snapshot, includeLiDAR: depth, contents: contents) }
+            do { archives = try await BetaSceneArchive.shared.saveSelected(entries: snapshot, basic: basic, pointCloud: cloud, video: video, includeLiDAR: depth, contents: contents) }
             catch { self.error = error.localizedDescription }
         }
     }
     private func removeSelected() {
         let snapshot = deletion
+        guard !snapshot.contains(where: { queue.busy($0.directory) }) else { return }
         busy = true; error = nil
         Task {
             defer { busy = false }
@@ -142,8 +162,10 @@ private struct BetaSceneRow: View {
     @State private var cover: UIImage?
     var body: some View {
         HStack(spacing: 14) {
-            Text(entry.displayName).font(.subheadline.weight(.medium)).lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(entry.displayName).font(.subheadline.weight(.medium)).lineLimit(2)
+                BetaSceneResults(entry: entry)
+            }.frame(maxWidth: .infinity, alignment: .leading)
             ZStack {
                 RoundedRectangle(cornerRadius: 10).fill(.orange.opacity(0.1))
                 if let cover { Image(uiImage: cover).resizable().scaledToFill() }

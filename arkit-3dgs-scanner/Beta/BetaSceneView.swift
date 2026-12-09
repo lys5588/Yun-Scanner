@@ -18,10 +18,12 @@ struct BetaSceneView: View {
     @State private var showMap = false
     @State private var confirmDelete = false
     @State private var cameraReport: CapturePhotogrammetry.Report?
-    @State private var estimationTask: Task<Void, Never>?
-    @State private var estimating = false
-    @State private var estimationProgress = 0.0
-    @State private var exportContents: BetaSceneArchive.Contents = .reconstruction
+    @ObservedObject private var estimationQueue = BetaEstimationQueue.shared
+    private var estimating: Bool { estimationQueue.busy(directory) }
+    private var estimationProgress: Double { estimationQueue.job(directory)?.progress ?? 0 }
+    private var estimationReady: Bool { entry?.isVideoImport == true || (!estimating && cameraReport?.status == "estimated_aligned" && estimationQueue.job(directory)?.state != "paused" && estimationQueue.job(directory)?.state != "failed") }
+    @AppStorage("beta.export.selection") private var exportSelection = 1
+    @AppStorage("beta.export.basicFormat") private var exportContents: BetaSceneArchive.Contents = .original
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
@@ -91,6 +93,12 @@ struct BetaSceneView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(L10n.text("摄影测量相机参数")).font(.headline)
                             Text(cameraEstimationNotice).font(.caption).foregroundStyle(.secondary)
+                            if !estimating, cameraReport?.status == "estimated_aligned",
+                               let seconds = cameraReport?.seconds, seconds.isFinite, seconds >= 0,
+                               estimationQueue.job(directory)?.state != "paused", estimationQueue.job(directory)?.state != "failed" {
+                                Text(L10n.text("摄影测量耗时：\(String(format: "%.1f", seconds)) 秒"))
+                                    .font(.caption.monospacedDigit()).accessibilityIdentifier("betaEstimationDuration")
+                            }
                             if let alignment = cameraReport?.alignment {
                                 Text(L10n.text("配准后位置差中位数：\(String(format: "%.2f", alignment.medianPositionErrorMeters * 100)) cm"))
                                     .font(.caption.monospacedDigit())
@@ -99,11 +107,11 @@ struct BetaSceneView: View {
                             }
                             if estimating {
                                 ProgressView(value: estimationProgress)
-                                Text(L10n.text("RealityKit 相机估计需要保持 App 在前台。"))
+                                Text(estimationQueue.backgroundStatus)
                                     .font(.caption).foregroundStyle(.orange)
-                                Button(L10n.text("取消")) { estimationTask?.cancel() }
+                                Button(L10n.text("暂停测量")) { estimationQueue.pause(directory) }
                             } else {
-                                Button(L10n.text("重新估计相机参数"), action: estimateCameras)
+                                Button(cameraReport == nil ? L10n.text("启动测量") : L10n.text("重新估计相机参数"), action: estimateCameras)
                                     .disabled(saving).accessibilityIdentifier("betaEstimateCameras")
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
@@ -111,9 +119,13 @@ struct BetaSceneView: View {
                     }
                     VStack(alignment: .leading, spacing: 10) {
                         Text(L10n.text("场景数据包")).font(.headline)
+                        if exportSelection & 4 != 0 { Label(L10n.text("原始视频（MP4）"), systemImage: "film") }
+                        if exportSelection & 2 != 0 { Label(L10n.text("LiDAR 点云"), systemImage: "point.3.connected.trianglepath.dotted") }
+                        if exportSelection & 1 != 0 {
+                        if !estimationReady && exportContents == .reconstruction { Text(L10n.text("要保存重建结果，请先完成摄影测量；原始数据请选择原始归档。")).foregroundStyle(.orange) }
                         Picker(L10n.text("保存内容"), selection: $exportContents) {
-                            Text(L10n.text("重建结果")).tag(BetaSceneArchive.Contents.reconstruction)
                             Text(L10n.text("原始归档")).tag(BetaSceneArchive.Contents.original)
+                            Text(L10n.text("重建结果")).tag(BetaSceneArchive.Contents.reconstruction)
                         }.pickerStyle(.segmented).disabled(saving || estimating)
                             .accessibilityIdentifier("betaExportContents")
                         if exportContents == .original {
@@ -129,6 +141,7 @@ struct BetaSceneView: View {
                         if includeLiDAR { Label(L10n.text("LiDAR 深度与置信度"), systemImage: "square.3.layers.3d") }
                         Text("ZIP · JPEG · JSONL" + (includeLiDAR ? " · F32 / U8" : ""))
                             .font(.caption.monospaced()).foregroundStyle(.secondary)
+                        }
                     }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(20)
                         .background(DS.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: 18))
                 } else if error == nil { ProgressView(L10n.text("正在载入场景…")).frame(maxWidth: .infinity).padding(80) }
@@ -146,7 +159,7 @@ struct BetaSceneView: View {
             }.padding(24)
         }.dsCanvas().navigationTitle(display ? "Visualization" : L10n.text("场景预览"))
             .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(saving || estimating)
+            .navigationBarBackButtonHidden(saving)
             .sheet(isPresented: $renaming) {
                 if let entry { BetaRenameSheet(entry: entry) { Task { await refreshEntry(); archive = nil } } }
             }
@@ -163,25 +176,41 @@ struct BetaSceneView: View {
                         Label(L10n.text("场景 ZIP 已保存"), systemImage: "checkmark.circle.fill")
                             .font(.caption).foregroundStyle(.green).accessibilityIdentifier("betaSaved")
                     }
-                    Button {
-                        if let archive { SystemShare.present([archive]) }
-                        else if display { save() }
-                        else { player?.pause(); display = true }
-                    } label: {
-                        if saving { ProgressView().tint(.white) }
-                        else if archive != nil { Label(L10n.text("导出到文件 / 分享"), systemImage: "square.and.arrow.up") }
-                        else { Label(display ? (exportContents == .reconstruction ? L10n.text("保存重建结果 ZIP") : L10n.text("保存原始归档 ZIP")) : L10n.text("进入 Visualization"), systemImage: display ? "square.and.arrow.down" : "cube.transparent") }
-                    }.buttonStyle(DSPrimaryButtonStyle(tint: .orange)).disabled(preview == nil || saving || estimating)
-                        .accessibilityIdentifier(display ? "betaSaveZIP" : "betaVisualize")
+                    if !display {
+                        Button { player?.pause(); display = true } label: {
+                            Label(L10n.text("进入 Visualization"), systemImage: "cube.transparent")
+                        }.buttonStyle(DSSecondaryButtonStyle())
+                            // The preview uses saved ARKit/video poses and points, independently of photogrammetry.
+                            .disabled(preview == nil || saving)
+                            .accessibilityIdentifier("betaVisualize")
+                    }
+                    HStack {
+                        Button {
+                            if let archive { SystemShare.present([archive]) } else { save() }
+                        } label: {
+                            if saving { ProgressView().tint(.white) }
+                            else if archive != nil { Label(L10n.text("导出到文件 / 分享"), systemImage: "square.and.arrow.up") }
+                            else { Label(L10n.text("保存场景 ZIP"), systemImage: "square.and.arrow.down") }
+                        }.buttonStyle(DSPrimaryButtonStyle(tint: .orange))
+                            .disabled(preview == nil || saving || (exportSelection & 1 != 0 && (exportContents == .reconstruction ? !estimationReady : estimating)))
+                            .accessibilityIdentifier("betaSaveZIP")
+                        BetaExportOptions().disabled(saving)
+                    }
+
                 }.padding(.horizontal, 24).padding(.vertical, 12).background(DS.Palette.canvas)
             }
             .onChange(of: includeLiDAR) { _, _ in archive = nil }
             .onChange(of: exportContents) { _, _ in archive = nil }
+            .onChange(of: exportSelection) { _, _ in archive = nil }
             .task(id: directory) { await load() }
-            .onDisappear { player?.pause(); estimationTask?.cancel() }
+            .onChange(of: estimationQueue.job(directory)?.state) { _, _ in
+                cameraReport = CapturePhotogrammetry.readReport(in: directory)
+                archive = nil
+            }
+            .onDisappear { player?.pause() }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { player?.pause() }
-                if phase == .background { estimationTask?.cancel() }
+
             }
     }
     private func metric(_ value: String, _ caption: String) -> some View {
@@ -207,13 +236,25 @@ struct BetaSceneView: View {
         saving = true; error = nil
         let useDepth = includeLiDAR
         let contents = exportContents
+        let basic = exportSelection & 1 != 0, cloud = exportSelection & 2 != 0
+        let video = exportSelection & 4 != 0
+        guard let entry else { saving = false; return }
         Task {
             defer { saving = false }
-            do { archive = try await BetaSceneArchive.shared.save(directory: directory, includeLiDAR: useDepth, contents: contents) }
+            do { archive = try await BetaSceneArchive.shared.saveSelected(entries: [entry], basic: basic, pointCloud: cloud, video: video, includeLiDAR: useDepth, contents: contents).first }
             catch { self.error = error.localizedDescription }
         }
     }
     private var cameraEstimationNotice: String {
+        if let job = estimationQueue.job(directory) {
+            switch job.state {
+            case "queued": return L10n.text("等待摄影测量，离开此页面后仍会排队。")
+            case "running": return L10n.text("正在后台计算，可返回场景库继续拍摄。请保持 App 前台。")
+            case "stopping": return L10n.text("正在停止摄影测量，请稍候…")
+            case "paused": return L10n.text("测量已暂停；重新估计会从头计算，原始数据保留。")
+            default: break
+            }
+        }
         guard let report = cameraReport else { return L10n.text("尚未估计，当前保存的是原始 ARKit 参数。") }
         switch report.status {
         case "estimated_aligned":
@@ -233,35 +274,8 @@ struct BetaSceneView: View {
     }
     private func estimateCameras() {
         guard !estimating, !saving, scenePhase == .active else { return }
-        estimating = true; estimationProgress = 0; archive = nil; player?.pause()
-        estimationTask = Task {
-            let idleTimerWasDisabled = UIApplication.shared.isIdleTimerDisabled
-            UIApplication.shared.isIdleTimerDisabled = true
-            defer {
-                UIApplication.shared.isIdleTimerDisabled = idleTimerWasDisabled
-                estimating = false; estimationTask = nil
-            }
-            do {
-                let report = try await CapturePhotogrammetry.run(directory: directory) { value in
-                    Task { @MainActor in estimationProgress = value }
-                }
-                // A Beta capture may have been interrupted only during this additional
-                // camera stage. Restore its export state after the stage has finished.
-                let infoURL = directory.appendingPathComponent("beta-capture.json")
-                let stateURL = directory.appendingPathComponent("capture-processing.json")
-                if let info = try? JSONSerialization.jsonObject(with: Data(contentsOf: infoURL)) as? [String: Any],
-                   info["rawCaptureCompleted"] as? Bool == true, report.inputFrameCount > 0,
-                   let source = try? Data(contentsOf: directory.appendingPathComponent("poses.jsonl")),
-                   CapturePhotogrammetry.hash(source) == report.sourcePosesSHA256,
-                   var state = try? JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as? [String: Any] {
-                    state["status"] = "completed"; state["progress"] = 1
-                    try JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]).write(to: stateURL, options: .atomic)
-                }
-            } catch is CancellationError { }
-            catch { self.error = error.localizedDescription }
-            cameraReport = CapturePhotogrammetry.readReport(in: directory)
-            await load()
-        }
+        archive = nil
+        estimationQueue.enqueue(directory)
     }
     private func refreshEntry() async {
         do { entry = try await ScanLibrary.beta.entry(at: directory) }

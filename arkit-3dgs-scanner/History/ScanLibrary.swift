@@ -221,13 +221,13 @@ actor ScanLibrary {
         try JSONEncoder().encode(summary).write(to: directory.appendingPathComponent("scan-summary.json"), options: .atomic)
     }
 
-    func preview(_ entry: ScanEntry) throws -> ScanPreview {
+    func preview(_ entry: ScanEntry, includePlayback: Bool = true, diagnosticsDirectory: URL? = nil) throws -> ScanPreview {
         try validate(entry.directory)
         let fm = FileManager.default
         let directory = entry.directory
-        let images = imageURLs(in: directory)
+        let images = includePlayback ? imageURLs(in: directory) : []
         let (records, hasNewFrames) = Self.savedRecords(in: directory)
-        let trajectory = records.filter { $0.transform.count == 16 && $0.transform.allSatisfy(\.isFinite) }
+        let trajectory = (includePlayback ? records : []).filter { $0.transform.count == 16 && $0.transform.allSatisfy(\.isFinite) }
             .map { RefusionEngine.float4x4(rowMajor: $0.transform) }
         let frames = Self.playbackFrames(images: images, records: records, imagesAreUpright: entry.isVideoImport)
         let processingNotice = Self.captureProcessingNotice(in: directory, records: records)
@@ -257,8 +257,9 @@ actor ScanLibrary {
             var config = CaptureConfig()
             config.refuseMaxCells = 600_000
             config.refuseSampleStride = 2
-            let points = RefusionEngine.refuse(records: usable, sessionDir: directory, config: config,
-                                               target: 120_000, progress: { _ in })
+            let points = RefusionEngine.refuseWithReport(records: usable, sessionDir: directory, config: config,
+                                               target: 120_000, diagnosticsDirectory: diagnosticsDirectory,
+                                               isCancelled: { Task.isCancelled }, progress: { _ in }).points
             return ScanPreview(points: points, trajectory: trajectory, images: images,
                                note: points.isEmpty ? L10n.text("原始深度不足以產生點雲，可切換查看影像。")
                                    : L10n.text("這是由舊版深度資料重建的預覽；原始檔案未變更。"),
@@ -267,6 +268,27 @@ actor ScanLibrary {
         return ScanPreview(points: [], trajectory: trajectory, images: images,
                            note: note ?? L10n.text("這次掃描沒有儲存點雲或深度資料，可切換查看影像。"),
                            playbackFrames: frames, processingNotice: processingNotice)
+    }
+
+    /// A separate synchronous pool drains image/JSON/Foundation temporaries before
+    /// the next scene starts. Do not construct playback arrays for a point-only export.
+    func exportLiDARCloud(_ entry: ScanEntry, to output: URL, diagnostics: URL) throws {
+        try autoreleasepool {
+            try validate(entry.directory)
+            guard !FileManager.default.fileExists(atPath: entry.directory.appendingPathComponent("video-import.json").path),
+                  let data = CaptureMetadata.data(in: entry.directory),
+                  let meta = try? JSONDecoder().decode(SessionMeta.self, from: data),
+                  (meta.lidarEnabled ?? meta.lidarAvailable) else {
+                throw NSError(domain: "LiDARExport", code: 1, userInfo: [NSLocalizedDescriptionKey: L10n.text("此场景没有可用的 LiDAR 数据。")])
+            }
+            try Task.checkCancellation()
+            let points = try preview(entry, includePlayback: false, diagnosticsDirectory: diagnostics).points
+            try Task.checkCancellation()
+            guard !points.isEmpty else {
+                throw NSError(domain: "LiDARExport", code: 1, userInfo: [NSLocalizedDescriptionKey: L10n.text("此场景没有可用的 LiDAR 数据。")])
+            }
+            try ExportManager.writePLY(points, to: output)
+        }
     }
 
     /// A terminated process leaves `processing`; a cooperative cancellation writes

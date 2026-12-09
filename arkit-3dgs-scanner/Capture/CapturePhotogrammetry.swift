@@ -169,7 +169,7 @@ nonisolated enum CapturePhotogrammetry {
         } catch { await gate.release(); throw error }
     }
     private static func runExclusively(directory: URL, maximumImagesPerBatch: Int?, progress: @Sendable @escaping (Double) -> Void) async throws -> Report {
-        let start = Date()
+        let start = ProcessInfo.processInfo.systemUptime
         var report = Report()
         let reportURL = directory.appendingPathComponent(reportName)
         let fm = FileManager.default
@@ -302,13 +302,13 @@ nonisolated enum CapturePhotogrammetry {
             }
             try fm.createDirectory(at: directory.appendingPathComponent("camera-estimation"), withIntermediateDirectories: true)
             try fm.moveItem(at: staging, to: directory.appendingPathComponent(destinationName))
-            report.seconds = Date().timeIntervalSince(start)
+            report.seconds = max(0, ProcessInfo.processInfo.systemUptime - start)
             try write(report, to: reportURL)
             progress(1)
             return report
         } catch {
             report.status = error is CancellationError ? "cancelled" : "failed"
-            report.reason = String(describing: error); report.seconds = Date().timeIntervalSince(start)
+            report.reason = String(describing: error); report.seconds = max(0, ProcessInfo.processInfo.systemUptime - start)
             report.cameraFile = nil; report.pointCloudFile = nil; report.rawCameraFile = nil; report.rawPointCloudFile = nil; report.estimatedFrameCount = 0
             try write(report, to: reportURL)
             if error is CancellationError { throw error }

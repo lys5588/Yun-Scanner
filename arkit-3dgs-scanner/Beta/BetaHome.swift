@@ -68,6 +68,7 @@ struct BetaHome: View {
             .dsCanvas()
             .toolbar {
                 ToolbarItem(placement: .principal) { Text("YUNS / DATA").font(.caption.monospaced().weight(.semibold)).fixedSize() }
+                ToolbarItem(placement: .topBarTrailing) { BetaQueueButton() }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: onFlip) { Image(systemName: "arrow.triangle.2.circlepath") }
                         .accessibilityLabel(L10n.text("返回三维重建"))
@@ -93,7 +94,7 @@ struct BetaHome: View {
         }.tint(.orange)
     }
     private func reload() async {
-        do { entries = try await ScanLibrary.beta.entries(); error = nil }
+        do { entries = try await ScanLibrary.beta.entries(); BetaEstimationQueue.shared.restore(entries.map(\.directory)); error = nil }
         catch { self.error = error.localizedDescription }
     }
 }
@@ -116,6 +117,7 @@ struct BetaSceneCard: View {
             }
             Text("\(entry.frameCount) " + L10n.text("帧") + (entry.usedLiDAR == true ? " · LiDAR" : " · RGB"))
                 .font(.caption.monospaced()).foregroundStyle(.secondary)
+            BetaSceneResults(entry: entry)
         }.padding(14).background(DS.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: 22))
             .contentShape(RoundedRectangle(cornerRadius: 22))
             .task(id: entry.id) {

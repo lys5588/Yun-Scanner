@@ -96,6 +96,48 @@ python3 tools/package_project.py --minimal
 
 ## 3. 当前真实状态
 
+2026-12-09 Visualization 入口修复（build 23）：定位到 build 22 的 BetaSceneView 将 Visualization 入口与摄影测量 estimated_aligned 状态绑定，导致已有原始 ARKit 轨迹/LiDAR 的场景在未估计、暂停或配准失败时无法查看。现只要求预览已载入且未在保存，不再以摄影测量状态禁用查看；重建结果导出条件保持不变。App 源码仅调整该按钮条件，版本升至 23。source、Beta 归档/点云导出回归、Release 真机与随后 Debug 模拟器构建、严格签名及文档检查通过；已原位安装至“云山”，设备确认为 1.0（23），启动成功。安装前后 Beta 库全部 129 个顶层条目名称一致，123 个场景目录保留；未校验手机全量内容摘要，也未触发测量、采集或导出。具体场景 Visualization 点按和画面仍待用户复测。证据为 `/Users/lys/.codex/worktrees/build14-install/Yun-Scanner/.build/visualization-fix-20261209/`；App 产物复用 signing-renewal-20261209/DerivedData。
+
+2026-12-09 开发签名续期：手机确认为 1.0（build 22），其原描述文件于北京时间 2026-11-19 15:19:59 到期，启动被 iOS 安全校验拒绝。使用 build14-install 工作区现有 build 22 源码、Xcode 27.3 beta 在独立 DerivedData 完整重建，source 回归、Release 真机签名构建、严格签名校验、随后 Debug 模拟器构建通过。新描述文件有效至北京时间 2026-12-16 15:53:09；沿用原 Team / Bundle ID 原位安装成功，未卸载 App。安装前后 Beta 库 123 个场景目录及全部 129 个顶层条目的元数据一致，原 scans 库顶层元数据也一致；未做全量内容摘要核验。安装后首次启动被安全校验拒绝；用户完成手机开发者信任后，devicectl 启动成功，独立进程查询确认 PID 10140 运行，已恢复启动。证据集中于 `/Users/lys/.codex/worktrees/build14-install/Yun-Scanner/.build/signing-renewal-20261209/`。本轮未修改 App 源码或触发采集、训练、导出。
+
+2026-11-16 build 22 已安装至云山，设备查询确认版本，启动检查受锁屏阻止。14 场景导出在室内 5-2 进入重建结果校验并失败。现将两个页面的基础格式偏好统一，初值为原始归档；原始归档可在摄影测量尚未配准时保存。Mac 用失败场景的手机副本成功导出原始归档和点云，1,659 帧、80,895 点，ZIP CRC 及 8,299 个原始文件摘要比对通过。真机、模拟器及导出回归通过，原 14 场景的真机批量操作待复测。
+
+2026-11-14 build 21 已安装到“云山”并启动。场景与批量齿轮增加独立 MP4 选项，可与基础及 LiDAR 点云组合。Mac 使用真实 706 原片验证视频独立 ZIP 和模拟续拍双段 ZIP，原片 893 帧的编码包摘要、时长及轨道方向均通过核对。源码与导出回归、真机签名及模拟器构建通过。手机上的新菜单与分享操作待实测。
+
+2026-11-14 build 20 已原位安装到“云山”，设备确认为1.0（20），启动成功；安装前后场景库顶层列表一致（未核验手机全量内容摘要）。批量点云导出资源修订：用户报告约10场景只导出点云时退出。读取到的build 19磁盘写入告警主要涉及CorePhotogrammetry且Action taken为none；现有Jetsam记录不足以对应此次退出，根因尚未证实。点云导出改为逐场景autoreleasepool，省略回放/轨迹数组，写完PLY释放融合对象后再压缩；避免逐场景重扫整个库，阻止批量导出重入；增加库根export-diagnostics运行记录，融合诊断不再覆盖源场景。source回归、导出回归、Release真机签名/签名校验及随后Debug模拟器构建通过。Mac用真实703数据的10份独立副本从深度顺序融合，236.25秒完成10个独立ZIP，每包113,956点；CRC/布局/有限坐标通过，70,790个输入文件摘要不变，临时目录清理通过；peak memory footprint为129,417,888字节。该测试不是用户原10场景或手机闪退复现，仍需原批次真机复测。日志 `.build/verification/build20-*`，故障证据 `.build/build20-diagnostics/`。
+
+2026-11-14 build 19 已原位安装到“云山”，设备确认1.0（19），启动成功。单场景保存右侧及场景库顶部新增齿轮，共用并记住“基础 / LiDAR点云”选择。只保存点云不依赖摄影测量完成，输出场景顶层 `lidar-pointcloud.ply`；批量保存按本次要求改为每场景独立ZIP，一次分享多个包。点云复用Visualization的预览级点云，不是全部深度的无损展开。source回归、导出组合/失败清理/PLY数值回归、Release真机签名构建和校验、随后Debug模拟器构建通过。真实703增稳1在Mac导出113,956点，ZIP单文件/CRC/有限坐标检查通过，7,079输入文件摘要未变。安装前后手机场景库顶层列表一致，未校验手机全量内容摘要。日志 `.build/verification/build19-*`，真实输出 `.build/build19-real-cloud/`。手机齿轮交互、偏好同步与多ZIP分享仍待实际操作验收；安装启动不等于完整功能验收。使用方式及格式见对应现有指南。
+
+2026-11-06 每五帧取一帧、全部单组实验已完成（Mac）：相同283张图像一次提交，RealityKit原生返回122张（43.1%），整组被现有ARKit坐标配准拒绝，最终对齐0张，耗时132.49秒。此前同样抽帧但200/32两组为168张原生、108张对齐、172.71秒；本次合组未改善覆盖。原生结果保留在 `.build/scene703-stride5-single-experiment/`，原始输入摘要核对未改变，未修改或安装App；详见 [采集与存储](docs/采集与存储.md)。
+
+2026-11-06 同场景每五帧取一帧实验已完成（Mac）：从首帧起保留 1、6、11……1411，共 283 张，沿用 200/32 分组；全部提交，原生返回 168 张，最终对齐 108 张（所选帧的 38.2%），耗时 172.71 秒。首组配准拒绝，成功帧为 841–1376 每隔五帧；与 ARKit 位置差中位数 1.53 cm、P90 2.82 cm，仅为参考差异。此前全帧对照在同样的 283 个 ID 中成功 181 张，因此本次提速但覆盖下降；同时每组时间跨度约增至五倍，不能把差异单独归因于抽帧。详见 [采集与存储](docs/采集与存储.md) 和 `.build/scene703-stride5-experiment/`；原始输入摘要核对未改变，未修改 App 或安装手机。
+
+同场景动态补算实验已完成（Mac）：复用 100/50 的 765 帧，针对缺口向两侧扩展 50、100 帧，串行重试两轮共六个窗口，最终 845/1415 帧（新增 1001–1080 共 80 帧），额外计算 860.98 秒。但新增帧与 ARKit 的位置差中位数约 1.05 米，重叠帧新旧位置差中位数约 1.14 米，拼接处跳变约 0.71 米，不能视为质量改善或可靠合并结果。完整窗口结果与限制见 [采集与存储](docs/采集与存储.md)，实验产物在 `.build/scene703-adaptive-experiment/`。原始输入与已有 765 帧保持不变，未修改 App 默认算法或安装手机。
+
+2026-11-05 同场景分组对比已完成：703 增稳1 的 1415 张原图/深度在 Mac 上串行真实运行，200/32 对照得到 1294 原生/904 对齐（787.16秒）；400/32 为 1254/398（747.27秒）；100/50 为 1367/765（1260.30秒）。每轮均全部提交，7079 个输入文件摘要保持不变。此次未发现可直接替代默认值并提高最终数量的固定方案，主要瓶颈仍是配准拒绝。三轮成功 ID 并集 1053 仅为失败区间重试的潜在覆盖，不是已发布新结果。详见 [采集与存储](docs/采集与存储.md) 及 `.build/scene703-batch-experiment/`；Mac 结果不替代真机验收，未改 App 默认参数、未重装或覆盖手机场景。
+
+2026-11-05 703 场景只读诊断：未增稳 1328 张全部提交、1059 原生返回、200 对齐；增稳 1415 张全部提交、1149 返回、807 对齐。离线重放确认主要损失位于 App 配准接受阶段，9 个拒绝组的直接坐标候选均拟合为负尺度；另各有一组系统 Error 6 和部分无返回帧。增稳部分“成功”组仍有较大轨迹差，不视为准确度验收。原始 poses 摘要/ID 集合核对通过，无手机写入/重估/安装，详见 [采集与存储](docs/采集与存储.md) 的 703 诊断及 `.build/scene703-diagnosis/`。
+
+2026-11-05 build 18 已按用户要求原位安装到“云山”，设备查询确认 1.0（18），启动成功。安装前后 Beta 场景库顶层列表完全一致（未校验全量内容摘要），未卸载 App。证据为 `.build/verification/build18-install.json`、`build18-apps.json`、`build18-launch.json`、`build18-processes.log` 和 `build18-scenes-before/after.log`。本轮只验证安装/启动，队列图标交互及真实摄影测量停止时序仍待用户实测；下文“尚未安装”为此前状态。
+
+2026-11-05 本地 build 18：摄影测量队列项右侧使用暂停/启动切换图标和取消 ×，移除队列内的“重新估计相机参数”文字按钮。已完成任务自动从队列列表隐藏；结果与耗时仍在场景详情。取消任务只移出队列，不删除场景/图像/已有结果；活动任务先等待 RealityKit 停止，再释放串行槽位。持久化 removalRequested，异常退出后不会重新出现已请求取消的任务。暂停后启动仍为从头估计，不是算法断点恢复。队列回归、项目检查及 25 项语言检查通过；Release 真机签名构建/签名校验及随后 Debug 模拟器构建通过，日志 `.build/verification/build18-*`。尚未安装，手机仍为 build 17；新图标操作与真实估计取消时序待真机验收。
+
+2026-11-05 build 17 已按用户新指令原位安装到“云山”。设备查询确认版本 1.0（17），启动命令成功。安装前后 Beta 库顶层列表逐字节相同，保留 11 个场景目录和 exports（未校验全量数据摘要）。本次只验证安装与启动，没有实际执行新摄影测量、耗时 UI 或连续拍摄验收。日志位于 `.build/verification/build17-install.json`、`build17-apps.json`、`build17-launch.json` 和 `build17-scenes-before/after.log`。此前“暂不安装”为当时状态，已被本次用户授权替代。
+
+2026-11-05 build 17 耗时更新：摄影测量完成后，场景详情卡片和队列完成项显示本次计算秒数，排队等待不计入；复用 `camera-estimation.json.seconds`，队列另存可选 `camera-job.json.estimationSeconds`，重试清空旧值、重新计时。计时改用单调运行时间，避免系统时钟调整影响。用户决定不加入付费 Program，已移除上一轮后台 GPU entitlement，恢复免费 Personal Team 的前台处理配置；系统后台能力仍不可承诺。保持 build 17，不安装手机。项目检查、25 项语言检查、队列耗时持久化/重试清空回归、摄影测量 CPU 回归均通过；Release 真机目标免费 Team 签名构建、签名校验以及随后 Debug 模拟器构建通过。日志 `.build/verification/build17-duration-*`。新增耗时 UI 未做真机验收。
+
+2026-11-05 build 17 后台 GPU 签名复核：按用户要求支持切出 App 后计算，默认 entitlement 已启用 `com.apple.developer.background-tasks.continued-processing.gpu=true`，配合现有持续后台任务与串行队列。实际运行允许更新 provisioning 的 Release 签名构建，Xcode 明确拒绝：当前“云山 李”Personal Team 不支持 Background GPU Access，现有描述文件缺失该权限。日志 `.build/verification/background-gpu-signing.log`。因此当前源码需要具备该能力的开发者 Team 才能签名，不能再将此前个人签名可安装状态套用于此配置。没有安装或修改手机 App。还需用户完成开发者账号/Team 配置，再验证设备支持、系统授权及真实后台进度；获批后也不保证系统永不终止。
+
+2026-11-05 本地 build 17：新增场景库/首页摄影测量队列入口、任务进度与暂停/重试、多选批量加入、ARKit/摄影测量独立结果标记；新任务不取消活动任务。队列状态写入 camera-job.json v2，恢复等待顺序并将异常退出时的活动任务标为暂停，兼容 v1。接入系统持续后台处理申请，只有获批后台 GPU 权限才继续，未获批/过期则明确暂停；当前签名没有后台 GPU entitlement，不能声明已在系统后台运行。资源保护仍保留，用户报告的新拍摄中断尚未通过真机日志定位。源码/CPU 回归、25 项语言检查和队列模拟测试通过，Release iPhoneOS 与 Debug Simulator 顺序无签名构建通过。最初队列测试误用 Command Line Tools，因 SDK/编译器不匹配失败；指定 Xcode-beta 后通过。日志见 `.build/verification/queue17-*`。按用户要求暂不安装，手机版本保持此前 build 16；新 UI、并行拍摄、实际后台执行均未验收。
+
+2026-11-05 本地 build 16：Beta 原始视频与逐帧 JPEG 收尾后直接进入预览，摄影测量迁入 App 级串行队列，跨页面保留进度，允许 App 前台边拍边算。卡片支持安全取消式暂停，重新估计从头开始；系统后台停止当前 GPU 任务，不承诺断点续算。未完成时禁用预览页 Visualization/保存。新增 camera-job.json 诊断侧文件；强制结束后不自动恢复队列，可手动重新估计。队列模拟回归、语言检查、Release 真机和 Debug 模拟器构建、签名验证通过；首次安装尝试因手机不可达失败；重新连接后原位安装成功，设备查询确认为 1.0（16），启动成功且进程 PID 1052 存活。Beta 库原有 8 个场景目录（含 706 测试 1）仍在，未做全量数据摘要验证。新队列 UI、暂停和边拍边算尚待真机操作验收，不能把启动成功当作流程通过。日志在 `.build/verification/queue-*`，测试入口 `bash tools/test_beta_estimation_queue.sh`。边拍边算的温度、资源和掉帧需实测。
+
+同次读取“706 测试 1”实际报告：893 张全部提交，耗时 429.23 秒；525 个原生返回、354 个对齐结果。6 个重叠分组有 2 个系统失败、2 个配准失败、2 个成功，不把所有缺失归为没有返回位姿。未修改手机源场景；已取回原数据并建立两套图片/相机查看副本，详见 [采集与存储](docs/采集与存储.md)。
+
+2026-11-05 本机 build 14 安装：Xcode 27.3 beta（27C5020n）与 Metal Toolchain 27C5020k 已就绪。分支快照 `db43706` 未修改 App 源码，source 回归、Release iPhoneOS 签名构建、签名校验及随后 Debug Simulator 无签名构建均通过。首轮因 Metal 组件未下载完成构建失败，组件安装后重建通过。已原位安装到“云山”iPhone 18 Pro / iOS 27.3，设备查询确认 1.0（14）；安装前后 Beta 库顶层目录列表完全一致，7 个场景目录保留（未做全量内容摘要）。首次启动请求被锁屏拒绝；用户解锁后启动成功，查询确认进程 PID 823 运行，截图可见重建首页及 5 条原重建记录。尚未进行 build 14 新实拍或估计验收。证据在 `.build/verification/` 的 device14.log、simulator14.log、install14.json、launch14.json 和 scenes-before/after.log。
+
+2026-11-04 本机安装尝试：已获取 `Feature/capture-frame-coverage` 的 `db43706`（build 14），在独立工作区保留源码，项目结构检查通过。当前连接“云山”已运行 iOS 27.3（24C5037i），本机 Xcode 26.6（17F113）无法挂载 Developer Disk Image，报 `PersonalizedBundleMissingVariantError`。执行 `xcodebuild -runFirstLaunch -checkForNewerComponents` 返回没有新更新。本轮未完成构建或安装，未改动手机 App；需匹配该设备系统的 Xcode/设备支持后继续。此前构建和验收记录来自原开发环境。
+
 2026-11-04 逐帧采集与短曝光更新（build 14）：Beta 停止录像后，从每个实际写入的视频 sample 生成原生尺寸 JPEG，按分段与真实 PTS 绑定同帧 ARKit K/c2w、曝光和深度；不再按 0.5 秒、位移、转角或质量评分选图。JPEG 来自已编码视频，不是独立传感器照片；未写入的视频帧只有丢帧记录，不插值补图。全部保存图像进入 RealityKit 请求流程，每组最多 min(200, 设备官方上限)，连续分组带重叠，各组独立估计后配准到本次 ARKit 米制世界；不声称跨组联合优化。报告记录拟提交/实际提交、分组变换、系统拒绝与缺失 ID。导出 schemaVersion=6，两套参数使用独立帧名单，缺失 RealityKit 不再删除有效 ARKit 图像，比较时按 pairedFrameIDs。
 
 新增“减少运动模糊”，默认请求自动曝光上限 1/120 秒，保留自动对焦，记录请求和回读值以及逐帧实际曝光。这是短曝光，不是电子防抖；不添加几何裁剪/变形，暗处可能增加噪声，追踪精度和清晰度改善仍需新实拍。按用户安排，本轮只完成代码、离线验证与构建，暂不安装或做手机测试；手机最后确认版本仍为 build 13。源码/CPU、逐帧视频/深度对应、分组覆盖和两套名单导出回归、iPhoneOS / Simulator Debug 顺序构建及 Release 签名构建已通过。真实旧录像的 871 个已写入帧全部生成 JPEG，K/c2w/时间/同帧深度、重试不重复检查通过，19 个录像丢帧未生成照片。RealityKit 初次回放因 Mac 空间低于系统所需 1.8 GB 被拒绝；用户清理后，871 张全部实际提交，验证时按最多 150 张分为 8 组。发现稳健拟合的 80% 门槛会误拒绝两组，已改为停止进一步收紧并保留上一轮有效变换；新 CPU 回归与真实返回值配准重放通过。最终 750 张成功对齐，121 张缺失或配准失败明确列出，所有 871 张 ARKit 参数保留。初次完整估计为 510 张对齐；修正后只重放已保存原始结果的配准，没有重复运行整段摄影测量。最终 ZIP 的两套名单、源数据、逐帧标定/深度、各组变换和 GL/OpenCV 逆矩阵复核通过。证据在 `.build/capture-frame-coverage-20261104/`，完整逐帧副本为 `full-frame-cameras/`；重复提取目录的 4,478 个文件与该副本逐字节一致后清理，原始采集保留。最终签名 App 位于 `.build/iphone-release/20261104-1.0-b14-full-frames/`。
@@ -355,3 +397,8 @@ git -C .build/upstream-reference checkout --detach ed156e2e468fdd70d33aef68e7c98
 ```
 
 上游许可原件也可参考 [LICENSE](https://github.com/KuoFengYuan/arkit-3dgs-scanner/blob/ed156e2e468fdd70d33aef68e7c98c6f03718dda/LICENSE) 与 [NOTICE](https://github.com/KuoFengYuan/arkit-3dgs-scanner/blob/ed156e2e468fdd70d33aef68e7c98c6f03718dda/NOTICE)。本地 NOTICE 还包含新增的 Mac Viewer 声明，不要用上游文件整份覆盖。程序和新增功能必须来自本次迁移包。
+
+
+2026-11-05 采集触发方式调整：新拍摄结束仅保存视频、逐帧图像与 ARKit 参数并进入预览，不自动提交摄影测量。用户在场景详情点击“启动测量”，或在场景库多选后加入摄影测量队列。`beta-capture.json.cameraEstimationRequested=false` 表示采集收尾未请求估计；后续任务状态见 camera-job.json。已经手动提交的队列不受影响。此调整尚未安装到手机。
+
+本次触发方式调整：项目检查、差异空白检查及 Debug iPhoneOS / iPhoneSimulator 顺序无签名构建通过，日志 `.build/verification/manual-trigger-device.log` 和 `manual-trigger-simulator.log`。未安装或进行新实拍验收。
